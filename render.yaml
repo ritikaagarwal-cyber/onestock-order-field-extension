@@ -1,0 +1,25 @@
+# Render blueprint: deploys server.js as a free Node web service.
+# Secrets marked sync:false are entered in the Render dashboard, never committed.
+services:
+  - type: web
+    name: onestock-order-field-extension
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: ONESTOCK_API_URL
+        sync: false
+      - key: ONESTOCK_SITE_ID
+        sync: false
+      - key: ONESTOCK_TOKEN
+        sync: false
+      - key: ONESTOCK_EXTENSION_SECRET
+        sync: false
+      - key: ORDER_FIELDS
+        value: Fraud status=information.shopify_metafields.custom.fraud_status
+      - key: DEV_SKIP_SIGNATURE
+        value: "false"
+      - key: SESSION_SECRET
+        generateValue: true

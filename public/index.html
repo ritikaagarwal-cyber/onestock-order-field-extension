@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Order custom info</title>
+  <style>
+    body { font-family: -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 16px; color: #1f2937; font-size: 14px; }
+    h2 { font-size: 16px; margin: 0 0 12px; }
+    table { width: 100%; border-collapse: collapse; }
+    td { padding: 8px 4px; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
+    td.label { color: #6b7280; width: 40%; }
+    td.value { font-weight: 600; word-break: break-word; }
+    .muted { color: #9ca3af; font-weight: 400; }
+    .error { color: #b91c1c; }
+  </style>
+</head>
+<body>
+  <h2 id="title">Custom order information</h2>
+  <div id="app">Loading…</div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const ctx = {
+      extensionId: params.get("extension_id"),
+      userId: params.get("user_id"),
+      lang: params.get("lang") || "en",
+      parentUrl: params.get("parent_url"),
+    };
+    const targetOrigin = ctx.parentUrl ? new URL(ctx.parentUrl).origin : "*";
+    const app = document.getElementById("app");
+
+    const send = (msg) => window.parent.postMessage(msg, targetOrigin);
+    const resize = () => send({ type: "extension_resize", height: document.body.scrollHeight + 16 });
+    const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const fmt = (v) => v === null || v === undefined || v === "" ? '<span class="muted">—</span>'
+                    : typeof v === "object" ? `<code>${esc(JSON.stringify(v))}</code>` : esc(v);
+
+    function showError(msg) { app.innerHTML = `<p class="error">${esc(msg)}</p>`; resize(); }
+
+    async function load(data) {
+      // bo.order.action gives the current order id
+      const orderId = data.order_id || data.orderId;
+      if (!orderId) return showError("No order context received from OneStock.");
+
+      try {
+        const s = await fetch("/api/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...ctx, signature: data.extension_signature, orderId }),
+        });
+        if (!s.ok) return showError("Not authorised (signature check failed).");
+        const { session } = await s.json();
+
+        const r = await fetch(`/api/order-fields?order_id=${encodeURIComponent(orderId)}`, { headers: { "x-session": session } });
+        if (!r.ok) return showError("Could not load the order.");
+        const { fields } = await r.json();
+
+        app.innerHTML = `<table>${fields.map((f) =>
+          `<tr><td class="label">${esc(f.label)}</td><td class="value">${fmt(f.value)}</td></tr>`).join("")}</table>`;
+        resize();
+      } catch (e) {
+        showError("Unexpected error: " + e.message);
+      }
+    }
+
+    // OneStock -> extension messages
+    window.addEventListener("message", (event) => {
+      if (targetOrigin !== "*" && event.origin !== targetOrigin) return;
+      const msg = event.data || {};
+      if (msg.type === "onestock_data") load(msg.data || msg);   // payload may be nested under "data"
+    });
+
+    // Handshake: tell OneStock we're ready
+    send({ type: "extension_ready" });
+
+    // Local testing without OneStock: open  /?mock_order_id=XXX
+    if (params.get("mock_order_id")) load({ order_id: params.get("mock_order_id"), extension_signature: "dev" });
+  </script>
+</body>
+</html>

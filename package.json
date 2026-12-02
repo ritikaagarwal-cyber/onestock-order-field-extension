@@ -1,0 +1,16 @@
+{
+  "name": "onestock-order-field-extension",
+  "version": "1.0.0",
+  "description": "OneStock UI extension that shows custom order fields on the back-office order page",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "register": "node scripts/register-extension.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "express": "^4.21.0"
+  }
+}
