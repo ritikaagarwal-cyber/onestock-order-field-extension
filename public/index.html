@@ -47,7 +47,13 @@
         const s = await fetch("/api/session", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...ctx, signature: data.extension_signature, orderId }),
+          body: JSON.stringify({
+            ...ctx,
+            extensionId: ctx.extensionId || data.extension_id,
+            userId: ctx.userId || data.user_id,
+            signature: data.extension_signature,
+            orderId,
+          }),
         });
         if (!s.ok) return showError("Not authorised (signature check failed).");
         const { session } = await s.json();

@@ -47,19 +47,35 @@ app.use(express.static(path.join(__dirname, "public")));
 // ---------- Security helpers ----------
 
 // Verify the signature OneStock sends in onestock_data.
-// Documented scheme: HMAC-SHA256 over `${extension_id}##${user_id}` with the secret hash.
-// ⚠ Compare with the Node.js example on OneStock's "How to develop UI Extensions" page
-//   (encoding + the 6-hour timestamp rule) and adjust this function if it differs.
+// Format: "t=<unix seconds>,h0=<hex>[,h1=<hex>,h2=<hex>]" (h1/h2 = previous keys during rotation).
+// Each h = hex HMAC-SHA256 of `${t}.${extension_id}##${user_id}`, keyed with the extension's hash_key.
+// Signatures older than 6 hours are rejected (OneStock's recommendation).
+const SIGNATURE_MAX_AGE_S = 6 * 3600;
 function verifyExtensionSignature({ extensionId, userId, signature }) {
   if (DEV_SKIP_SIGNATURE === "true") return true;
   if (!extensionId || !userId || !signature || !ONESTOCK_EXTENSION_SECRET) return false;
-  const expected = crypto
-    .createHmac("sha256", ONESTOCK_EXTENSION_SECRET)
-    .update(`${extensionId}##${userId}`)
-    .digest("hex");
-  const a = Buffer.from(expected);
-  const b = Buffer.from(String(signature));
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+
+  const parts = new Map();
+  for (const part of String(signature).split(",")) {
+    const i = part.indexOf("=");
+    if (i > 0) parts.set(part.slice(0, i).trim(), part.slice(i + 1).trim());
+  }
+  const t = Number(parts.get("t"));
+  if (!Number.isFinite(t) || t <= 0) return false;
+  if (Math.abs(Date.now() / 1000 - t) > SIGNATURE_MAX_AGE_S) return false;
+  const hashes = [...parts].filter(([k]) => /^h\d+$/.test(k)).map(([, v]) => v);
+
+  const message = `${t}.${extensionId}##${userId}`;
+  // hash_key is used as-is (OneStock's reference); its base64-decoded bytes are also accepted.
+  const keys = [ONESTOCK_EXTENSION_SECRET, Buffer.from(ONESTOCK_EXTENSION_SECRET, "base64")];
+  for (const key of keys) {
+    const expected = Buffer.from(crypto.createHmac("sha256", key).update(message).digest("hex"));
+    for (const h of hashes) {
+      const got = Buffer.from(h);
+      if (got.length === expected.length && crypto.timingSafeEqual(got, expected)) return true;
+    }
+  }
+  return false;
 }
 
 // Minimal signed session token (no extra dependency): base64(payload).hmac
@@ -105,13 +121,14 @@ function onestockRequest(method, apiPath, body) {
   });
 }
 
-// ⚠ Verify the exact "get order" endpoint & response shape in your developer portal.
+// GET /v3/orders/{id} with site_id + token (+ fields) in the JSON body; response is { order: {...} }.
 async function getOrder(orderId) {
-  const res = await onestockRequest("GET", `/orders/${encodeURIComponent(orderId)}`, {
+  const res = await onestockRequest("GET", `/v3/orders/${encodeURIComponent(orderId)}`, {
     site_id: ONESTOCK_SITE_ID,
     token: ONESTOCK_TOKEN,
+    fields: ["id", "information"],
   });
-  return res.order || res; // response is usually wrapped as { order: {...} }
+  return res.order || res;
 }
 
 // Resolve "a.b.c" against an object, also matching keys that themselves contain dots
